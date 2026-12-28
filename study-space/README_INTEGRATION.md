@@ -58,6 +58,7 @@ Testing
 Troubleshooting
 
 - If the backend errors about Google credentials, confirm `SERVICE_ACCOUNT_FILE` path is correct and the `StudySpaceResults` sheet exists.
+- If the error says the spreadsheet was not found or returns the old `<Response [200]>` message, make sure `GOOGLE_SHEET_NAME` exactly matches the spreadsheet file title (not its worksheet tab name) and share that spreadsheet with the active Cloud Run service account as an Editor.
 - If CORS issues persist using direct fetch, use the Next.js proxy route.
 
 Cloud Run deployment

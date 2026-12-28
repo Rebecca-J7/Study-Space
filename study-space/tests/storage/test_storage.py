@@ -1,5 +1,8 @@
 from unittest.mock import MagicMock, patch
 
+from gspread.exceptions import SpreadsheetNotFound
+from requests import Response
+
 from src.storage.storage_handler import save_quiz_progress
 from src.storage import storage_handler
 
@@ -44,6 +47,24 @@ def test_save_duplicate():
 def test_save_missing_fields():
     result = save_quiz_progress("session_bad_001", {"visual": 40})
     assert result["status"] == "error"
+
+
+def test_missing_spreadsheet_returns_actionable_error(monkeypatch):
+    response = Response()
+    response.status_code = 200
+    credentials = object()
+    client = MagicMock()
+    client.open.side_effect = SpreadsheetNotFound(response)
+    monkeypatch.setenv("GOOGLE_SHEET_NAME", "StudySpaceResults")
+
+    with patch.object(storage_handler, "_get_credentials", return_value=credentials):
+        with patch.object(storage_handler.gspread, "authorize", return_value=client):
+            result = save_quiz_progress("session_sheet_missing", VALID_SCORES)
+
+    assert result["status"] == "error"
+    assert "StudySpaceResults" in result["message"]
+    assert "worksheet tab name" in result["message"]
+    assert "share" in result["message"]
 
 
 def test_get_credentials_uses_application_default_credentials(monkeypatch, tmp_path):

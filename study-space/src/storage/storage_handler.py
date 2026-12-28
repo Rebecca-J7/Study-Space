@@ -1,4 +1,5 @@
 import gspread
+from gspread.exceptions import SpreadsheetNotFound
 import google.auth
 from google.auth.exceptions import DefaultCredentialsError
 from google.oauth2.service_account import Credentials
@@ -49,7 +50,15 @@ def _get_sheet():
         )
     client = gspread.authorize(creds)
     sheet_name = os.environ.get("GOOGLE_SHEET_NAME", "StudySpaceResults")
-    ss = client.open(sheet_name)
+    try:
+        ss = client.open(sheet_name)
+    except SpreadsheetNotFound as exc:
+        raise RuntimeError(
+            f'Google spreadsheet "{sheet_name}" was not found or is not accessible '
+            "to the backend credentials. Check that GOOGLE_SHEET_NAME matches the "
+            "spreadsheet file title exactly (not a worksheet tab name) and share "
+            "the spreadsheet with the Cloud Run service account as an Editor."
+        ) from exc
     sheet = ss.sheet1
     return ss, sheet
 
