@@ -2,7 +2,7 @@ Study Space — Frontend ↔ Backend integration
 
 Overview
 
-This document explains how to run the local FastAPI backend (study-space) and connect it to the Next.js frontend in this repo. The frontend already calls the backend directly at `http://localhost:8001` from `ChatPopup`, and a Next.js proxy route is available at `/api/study-space`.
+This document explains how to run the local FastAPI backend (study-space) and connect it to the Next.js frontend in this repo. The frontend calls the backend through the Next.js proxy at `/api/study-space`; set `STUDYSPACE_BACKEND` when the backend is not running on the default local address.
 
 Prerequisites
 
@@ -19,6 +19,7 @@ Create a `.env` file in the `study-space/` folder with the following keys (examp
 
 GEMINI_API_KEY=... 
 GOOGLE_CLOUD_PROJECT=your-gcp-project
+GOOGLE_CLOUD_LOCATION=us
 SERVICE_ACCOUNT_FILE=service_account.json
 
 Running the backend API
@@ -51,8 +52,8 @@ You can use the Next.js proxy route to avoid CORS during development. Send POST 
 
 Testing
 
-- Open the web UI and open the chat popup. Send a message — the frontend will POST to the backend and show the raw response.
-- If you want to call via the proxy, update the frontend fetch URL to `/api/study-space/v1/process_quiz` instead of `http://localhost:8001/v1/process_quiz`.
+- Open the web UI, start the quiz, and answer the five prompts. The app asks for one clarification only when the combined answers fall below the 60% confidence threshold. A completed profile allows up to three follow-up questions.
+- The page also includes a local focus/break timer; it does not require the backend.
 
 Troubleshooting
 
@@ -61,9 +62,6 @@ Troubleshooting
 
 Cloud Run deployment
 
-The backend Dockerfile is in this directory. Deploy from this directory with `gcloud run deploy`; configure `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and `GOOGLE_SHEET_NAME` as Cloud Run environment variables. Grant the Cloud Run service account the Vertex AI User role and share the `StudySpaceResults` sheet with that account. The storage layer uses Application Default Credentials when no key file or JSON credential secret is configured.
+The backend Dockerfile is in this directory. Deploy from this directory with `gcloud run deploy`; configure `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=us`, and `GOOGLE_SHEET_NAME` as Cloud Run environment variables. The quiz uses the `gemini-3.5-flash` model through the Google Gen AI SDK on Vertex AI. Grant the Cloud Run service account the Vertex AI User role and share the `StudySpaceResults` sheet with that account. The storage layer uses Application Default Credentials when no key file or JSON credential secret is configured.
 
-What's next
-
-- Improve UI parsing of the recommendation JSON into friendly cards.
-- Securely store API keys for deployment.
+Recommendations combine the learner's strongest styles with the complete score profile. The quiz session allows up to three post-result questions.

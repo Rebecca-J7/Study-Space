@@ -33,7 +33,7 @@ get_recommendations(vark_result: dict) -> dict
 ```
  
 Rules:
-- Use `vertexai` and `GenerativeModel("gemini-2.5-flash")` — do NOT use deprecated `google.generativeai`
+- Follow the existing `google.genai` client pattern; do not use the retired `vertexai.generative_models` module
 - Load `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` from `.env`
 - Required input keys: "dominant", "visual", "auditory", "reading", "kinesthetic"
 - Include hardcoded strategies and tools for each VARK style as a fallback base
@@ -49,12 +49,12 @@ Rules:
  
 Create `src/engine/engine.py` for a study style quiz app called Study Space.
  
-CRITICAL: Use ONLY `import vertexai` and `from vertexai.generative_models import GenerativeModel` — do NOT use deprecated `google.generativeai` or `google.genai` with API keys.
+CRITICAL: Use the Google Gen AI SDK with Vertex AI ADC. Do not use the retired `vertexai.generative_models` module or API keys for quiz scoring.
  
 Implement these four functions:
  
 ```
-1. _get_client() -> GenerativeModel
+1. _get_client() -> genai.Client
 2. extract_vark_scores(user_input: str) -> dict
 3. reflect_on_scores(extracted: dict) -> dict
 4. process_quiz_input(session_id: str, user_input: str) -> dict
@@ -64,16 +64,15 @@ Implement these four functions:
 Rules:
 - Import at the TOP of the file:
   ```python
-  import vertexai
-  from vertexai.generative_models import GenerativeModel
+  from google import genai
   from src.storage.storage_handler import save_quiz_progress
   ```
 - Load `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` from `.env` using python-dotenv
-- Initialize model lazily: `def _get_client(): vertexai.init(...); return GenerativeModel("gemini-2.5-flash")`
+- Initialize the Vertex AI client lazily with `genai.Client(enterprise=True, project=..., location="us")`; use `gemini-3.5-flash`
 - REQUIRED_KEYS = ["visual", "auditory", "reading", "kinesthetic"]
 - CONFIDENCE_THRESHOLD = 40
 `extract_vark_scores` (Tool Use pattern):
-- Call `model.generate_content(prompt)` where prompt asks for JSON with 5 keys: visual, auditory, reading, kinesthetic (sum to 100) + confidence (0–100)
+- Call `client.models.generate_content(model="gemini-3.5-flash", contents=prompt)` where prompt asks for JSON with 5 keys: visual, auditory, reading, kinesthetic (sum to 100) + confidence (0–100)
 - Strip markdown fences before parsing JSON
 - If confidence < CONFIDENCE_THRESHOLD → return `{"status": "low_confidence", "confidence": <n>, "message": "..."}`
 - Success → return `{"status": "success", "confidence": <n>, "data": {"visual": ..., "auditory": ..., "reading": ..., "kinesthetic": ...}}`
@@ -162,8 +161,8 @@ Add these to any prompt if agent output is incorrect:
 - "Do not hardcode any API keys, credentials, or project IDs."
 - "Return ONLY the exact status strings specified. No extras."
 - "Use exact key names: visual, auditory, reading, kinesthetic."
-- "Use vertexai.GenerativeModel, NOT google.generativeai (deprecated)."
-- "The mock patch target is src.engine.engine._get_client — ensure _get_client() returns the model directly."
+- "Use google.genai with Vertex AI ADC and the configured supported model/location."
+- "The mock patch target is src.engine.engine._get_client — ensure it returns a client exposing models.generate_content."
 - "MOCK_SCORES must include 'confidence': 85 for tests to pass the confidence threshold."
 - "SESSION_STORE must be cleared between tests using an autouse fixture."
 - "Import save_quiz_progress at the TOP of engine.py so the patch target src.engine.engine.save_quiz_progress is predictable."

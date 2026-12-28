@@ -6,9 +6,9 @@
 
 ## Description
 
-Study Space is a conversational web application powered by the Google Gemini API. Users are guided through a structured 5-question VARK-based learning style quiz (Visual, Auditory, Reading/Writing, Kinesthetic) via an AI chatbot. The app uses a multi-turn conversation loop with a confidence scoring system — if responses are too vague, Gemini prompts the user for more detail before scoring.
+Study Space is a conversational web application powered by Google Gemini on Vertex AI. Users are guided through a structured 5-question VARK-based learning style quiz (Visual, Auditory, Reading/Writing, Kinesthetic). If the combined answers are too vague, the app requests one clarification before scoring.
 
-Based on quiz responses, the app generates a personalized learning profile with a visual score breakdown, dominant style identification, hardcoded core strategies, recommended tools, and Gemini-generated personalized tips tailored to the user's exact score profile. After results are shown, users can continue in a free Q&A session to ask follow-up questions about their learning style.
+Based on all quiz responses together, the app generates a personalized learning profile with a visual score breakdown, blended VARK styles, strategies, tools, and Gemini-generated tips tailored to the full score profile. After results are shown, users can ask up to three follow-up questions. The page also includes an interactive focus/break timer.
 
 Built as part of a university lab series (CS180) practicing agent-driven TDD (Test-Driven Development) with a professional 3-tier architecture: interface → engine → storage.
 
@@ -17,13 +17,14 @@ Built as part of a university lab series (CS180) practicing agent-driven TDD (Te
 ## Features
 
 - **Structured 5-question quiz** — guided questions covering all four VARK dimensions
-- **Multi-turn confidence loop** — vague responses trigger elaboration prompts before scoring
-- **Confidence scoring** — responses below 40% confidence are flagged for more detail
+- **One-step confidence check** — vague responses can receive one clarification prompt before scoring
+- **Confidence scoring** — responses below 60% confidence are not saved as a profile
 - **VARK score breakdown** — visual progress bars for all four learning dimensions
-- **Dominant style identification** — your strongest learning modality highlighted
-- **Hardcoded core strategies** — reliable, curated tips per VARK style
-- **Gemini personalized tips** — dynamic advice generated from your exact score profile
-- **Post-results Q&A** — free chat session after results to ask follow-up study questions
+- **Blended style identification** — styles within 10 points of the top score are included
+- **Whole-profile strategies** — curated ideas and Gemini tips combine the strongest styles and all four scores
+- **Bounded post-results Q&A** — up to three questions per quiz session
+- **Focus timer** — interactive 25-minute focus and 5-minute break sessions
+- **Responsive quiz workspace** — larger answer area, progress indicator, and clear session states
 - **Google Sheets storage** — quiz results saved with session ID and timestamp
 - **Duplicate detection** — prevents the same session from being saved twice
 
@@ -105,7 +106,7 @@ Study Space follows a strict 3-tier architecture:
 │  src/engine/engine.py                        │
 │  Tool Use: Gemini extracts VARK scores       │
 │  Reflection: validates scores before saving  │
-│  Confidence: flags vague input < 40%         │
+│  Confidence: flags vague input < 60%         │
 │  src/engine/recommender.py                   │
 │  Generates hardcoded + Gemini tips           │
 └─────────────────┬───────────────────────────┘
@@ -126,7 +127,7 @@ Study Space follows a strict 3-tier architecture:
 | `/v1/quiz/start` | POST | Start a new quiz session, returns Q1 |
 | `/v1/quiz/answer` | POST | Submit answer, returns next question or result |
 | `/v1/quiz/elaborate` | POST | Submit elaboration when confidence is low |
-| `/v1/quiz/followup` | POST | Ask a follow-up question after results |
+| `/v1/quiz/followup` | POST | Ask up to three follow-up questions after results |
 | `/v1/recommendations` | POST | Get VARK-based recommendations |
 | `/v1/process_quiz` | POST | Legacy single-turn quiz endpoint |
 | `/v1/debug` | GET | Health check for Gemini connection |
@@ -175,7 +176,7 @@ Create a `.env` file inside the `study-space/` folder:
 
 ```
 GOOGLE_CLOUD_PROJECT=your_project_id_here
-GOOGLE_CLOUD_LOCATION=us-central1
+GOOGLE_CLOUD_LOCATION=us
 GOOGLE_SHEET_NAME=StudySpaceResults
 ```
 
@@ -247,19 +248,19 @@ pytest -q
 Expected output when all tests pass:
 
 ```
-43 passed in X.XX s
+50 passed in X.XX s
 ```
 
 **Test coverage by layer:**
 
 | Layer | File | Tests |
 |---|---|---|
-| API | `tests/test_api.py` | 1 test |
+| API | `tests/test_api.py` | 4 tests |
 | Storage | `tests/storage/test_storage.py` | 4 tests |
 | Recommender | `tests/engine/test_recommender.py` | 3 tests |
-| Engine | `tests/engine/test_engine.py` | 12 tests |
+| Engine | `tests/engine/test_engine.py` | 16 tests |
 | Interface | `tests/interface/test_interface.py` | 23 tests |
-| **Total** | | **43 tests** |
+| **Total** | | **50 tests** |
 
 **What is tested:**
 
@@ -279,15 +280,15 @@ User clicks "Start Quiz"
         → User answers Q1–Q5
             → POST /v1/quiz/answer (×5)
                 → After Q5: Gemini extracts VARK scores
-                    → Confidence check (threshold: 40%)
+                    → Confidence check (threshold: 60%)
                         → If low: POST /v1/quiz/elaborate
                         → If confident: Reflection validates scores
                             → POST to Google Sheets storage
     ← VARK score breakdown with progress bars
-    ← Dominant style identified
-    ← Hardcoded core strategies + recommended tools
+    ← Blended learning styles identified (within 10 points of the top score)
+    ← Strategies and tools combined across the strongest styles
     ← Gemini personalized tips
-        → Post-results Q&A loop
+        → Post-results Q&A (up to 3 questions)
             → POST /v1/quiz/followup
             ← Gemini answers with style-specific advice
         → User types 'done' → session ends
@@ -321,7 +322,7 @@ The backend includes a `Dockerfile` and uses the Cloud Run service identity for 
    gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com aiplatform.googleapis.com sheets.googleapis.com drive.googleapis.com
    gcloud iam service-accounts create study-space-runtime --display-name="Study Space Cloud Run"
    gcloud projects add-iam-policy-binding YOUR_PROJECT_ID --member="serviceAccount:study-space-runtime@YOUR_PROJECT_ID.iam.gserviceaccount.com" --role="roles/aiplatform.user"
-   gcloud run deploy study-space-api --source . --region us-central1 --allow-unauthenticated --service-account=study-space-runtime@YOUR_PROJECT_ID.iam.gserviceaccount.com --set-env-vars=GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID,GOOGLE_CLOUD_LOCATION=us-central1,GOOGLE_SHEET_NAME=StudySpaceResults
+   gcloud run deploy study-space-api --source . --region us-central1 --allow-unauthenticated --service-account=study-space-runtime@YOUR_PROJECT_ID.iam.gserviceaccount.com --set-env-vars=GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID,GOOGLE_CLOUD_LOCATION=us,GOOGLE_SHEET_NAME=StudySpaceResults
    ```
 
    Replace every occurrence of `YOUR_PROJECT_ID` with your Google Cloud project ID. The account running `gcloud` needs permission to deploy Cloud Run services and use the runtime service account. In PowerShell on Windows, use `gcloud.cmd` if the `gcloud` command is blocked by script execution policy.
@@ -340,7 +341,7 @@ The quiz uses Vertex AI under `GOOGLE_CLOUD_PROJECT`. Calls to Vertex AI may inc
 |---|---|
 | Frontend | Next.js 15, React, Tailwind CSS |
 | Backend | FastAPI, Uvicorn |
-| AI Engine | Google Gemini (`gemini-2.5-flash` via Vertex AI / Agent Platform) |
+| AI Engine | Google Gemini (`gemini-3.5-flash` via Vertex AI using the Google Gen AI SDK) |
 | Auth | Application Default Credentials (ADC), `google-auth`, service account JSON |
 | Storage | Google Sheets (`gspread`) with in-memory session state |
 | Testing | `pytest` with mocking via `unittest.mock` |

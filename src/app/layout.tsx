@@ -13,7 +13,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="flex h-screen flex-col space-bg text-white">{children}</body>
+      <body className="space-bg flex min-h-screen flex-col text-white">
+        {children}
+      </body>
     </html>
   );
 }

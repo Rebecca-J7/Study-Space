@@ -1,6 +1,7 @@
 import os
 from dotenv import load_dotenv
 from google import genai
+from src.engine.engine import get_learning_styles
 
 load_dotenv()
 
@@ -62,13 +63,14 @@ def get_recommendations(vark_result: dict) -> dict:
 
     dominant = vark_result["dominant"]
     scores = {k: vark_result[k] for k in REQUIRED_KEYS}
+    learning_styles = get_learning_styles(scores)
 
-    # Get hardcoded tips as base
-    hardcoded = HARDCODED_TIPS.get(dominant, HARDCODED_TIPS["Visual"])
-
-    # Check for tied styles
-    max_score = max(scores.values())
-    tied_styles = [k.capitalize() for k, v in scores.items() if v == max_score]
+    strategies = []
+    tools = []
+    for style in learning_styles:
+        tips = HARDCODED_TIPS[style.capitalize()]
+        strategies.extend(tips["strategies"][:2])
+        tools.extend(tips["tools"][:2])
 
     try:
         client = _get_client()
@@ -77,9 +79,10 @@ A student completed a VARK learning style quiz with these results:
 Visual: {scores['visual']}%, Auditory: {scores['auditory']}%, 
 Reading: {scores['reading']}%, Kinesthetic: {scores['kinesthetic']}%
 Dominant style: {dominant}
+Strongest style combination: {", ".join(style.capitalize() for style in learning_styles)}
 
-Give 3 highly specific, personalized study tips for this exact score profile.
-Keep each tip to one sentence. Do not use generic advice.
+Give 3 highly specific, personalized study tips that combine the student's strongest styles
+and reflect the full score profile. Keep each tip to one sentence. Do not use generic advice.
 Format as a plain numbered list, no markdown, no headers.
 """
         response = client.models.generate_content(
@@ -92,23 +95,13 @@ Format as a plain numbered list, no markdown, no headers.
     except Exception:
         gemini_tips = []
 
-    if len(tied_styles) > 1:
-        return {
-            "status": "tied",
-            "data": {
-                "tied_styles": tied_styles,
-                "strategies": hardcoded["strategies"],
-                "tools": hardcoded["tools"],
-                "personalized_tips": gemini_tips
-            }
-        }
-
     return {
-        "status": "success",
+        "status": "mixed" if len(learning_styles) > 1 else "success",
         "data": {
             "dominant": dominant,
-            "strategies": hardcoded["strategies"],
-            "tools": hardcoded["tools"],
+            "learning_styles": [style.capitalize() for style in learning_styles],
+            "strategies": strategies,
+            "tools": tools,
             "personalized_tips": gemini_tips
         }
     }

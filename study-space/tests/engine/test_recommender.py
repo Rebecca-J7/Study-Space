@@ -23,10 +23,12 @@ def test_recommendations_success():
     assert "strategies" in result["data"]
     assert "tools" in result["data"]
 
-def test_recommendations_tied():
+def test_recommendations_support_mixed_styles():
     result = get_recommendations(TIED_RESULT)
-    assert result["status"] == "tied"
-    assert "tied_styles" in result["data"]
+    assert result["status"] == "mixed"
+    assert result["data"]["learning_styles"] == ["Visual", "Auditory"]
+    assert "Use mind maps and diagrams to organize information" in result["data"]["strategies"]
+    assert "Record lectures and listen back while commuting" in result["data"]["strategies"]
 
 def test_recommendations_missing_input():
     result = get_recommendations({})

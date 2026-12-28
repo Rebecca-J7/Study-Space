@@ -1,27 +1,37 @@
 import os
 import json
 from dotenv import load_dotenv
-import vertexai
-from vertexai.generative_models import GenerativeModel
+from google import genai
 from src.storage.storage_handler import save_quiz_progress
 
 load_dotenv()
 
 REQUIRED_KEYS = ["visual", "auditory", "reading", "kinesthetic"]
-CONFIDENCE_THRESHOLD = 40
+CONFIDENCE_THRESHOLD = 60
+MODEL_ID = "gemini-3.5-flash"
+
+
+def get_learning_styles(scores: dict) -> list[str]:
+    """Return VARK styles within 10 points of the strongest score."""
+    highest_score = max(scores[key] for key in REQUIRED_KEYS)
+    return [
+        key
+        for key in REQUIRED_KEYS
+        if highest_score - scores[key] <= 10
+    ]
 
 
 def _get_client():
-    vertexai.init(
+    return genai.Client(
+        enterprise=True,
         project=os.environ["GOOGLE_CLOUD_PROJECT"],
-        location=os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1")
+        location=os.environ.get("GOOGLE_CLOUD_LOCATION", "us")
     )
-    return GenerativeModel("gemini-2.5-flash")
 
 
 def extract_vark_scores(user_input: str) -> dict:
     try:
-        model = _get_client()
+        client = _get_client()
         prompt = f"""
 Analyze this input and estimate VARK learning style scores.
 Input: "{user_input}"
@@ -31,16 +41,16 @@ Return ONLY a valid JSON object with exactly these five keys:
 - confidence (integer 0-100 reflecting how confident you are in the scores
   based on how much detail the input provides)
 
-Low confidence (0-39): input is too vague to score reliably e.g. "I like stuff"
-Medium confidence (40-69): some signals but could use more detail
-High confidence (70-100): clear learning style signals present
+Low confidence (0-59): input is too vague to score reliably e.g. "I like stuff"
+Medium confidence (60-79): some signals but could use more detail
+High confidence (80-100): clear learning style signals present
 
 Do not include any explanation, markdown, or code fences. Only the JSON object.
 
 Example output:
 {{"visual": 40, "auditory": 20, "reading": 25, "kinesthetic": 15, "confidence": 85}}
 """
-        response = model.generate_content(prompt)
+        response = client.models.generate_content(model=MODEL_ID, contents=prompt)
         raw = response.text.strip()
         if raw.startswith("```"):
             raw = raw.split("```")[1]
@@ -67,7 +77,8 @@ Example output:
         return {
             "status": "success",
             "confidence": confidence,
-            "data": scores
+            "data": scores,
+            "learning_styles": get_learning_styles(scores),
         }
 
     except Exception as e:
@@ -102,7 +113,9 @@ def process_quiz_input(session_id: str, user_input: str) -> dict:
             "status": storage_result["status"],
             "id": storage_result.get("id", session_id),
             "scores": scores,
-            "dominant": dominant.capitalize()
+            "dominant": dominant.capitalize(),
+            "learning_styles": extraction["learning_styles"],
+            "confidence": extraction["confidence"],
         }
     return storage_result
 
@@ -112,16 +125,19 @@ def answer_followup(question: str, dominant: str, scores: dict) -> str:
         return "Please ask a question about your learning style or study tips!"
 
     try:
-        model = _get_client()
+        client = _get_client()
+        learning_styles = get_learning_styles(scores)
+        combined_styles = ", ".join(style.capitalize() for style in learning_styles)
         prompt = f"""
-You are a helpful study coach for a {dominant} learner.
+You are a helpful study coach for a learner whose strongest VARK combination is {combined_styles}.
 Their VARK scores are: Visual {scores.get('visual')}%, Auditory {scores.get('auditory')}%, 
 Reading {scores.get('reading')}%, Kinesthetic {scores.get('kinesthetic')}%.
+The single highest-scoring style is {dominant}.
 
 Answer this question in 2-3 sentences with specific, practical advice:
 "{question}"
 """
-        response = model.generate_content(prompt)
+        response = client.models.generate_content(model=MODEL_ID, contents=prompt)
         return response.text.strip()
 
     except Exception as e:

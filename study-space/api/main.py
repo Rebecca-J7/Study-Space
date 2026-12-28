@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 import uuid
 from dotenv import load_dotenv
@@ -58,6 +58,8 @@ app.add_middleware(
 
 # Optional: allow overriding the sheet/service path via env
 SERVICE_ACCOUNT_FILE = os.environ.get("SERVICE_ACCOUNT_FILE")
+MAX_FOLLOWUP_QUESTIONS = 3
+MAX_CLARIFICATION_ATTEMPTS = 1
 
 
 
@@ -125,7 +127,7 @@ class AnswerRequest(BaseModel):
 
 class FollowupRequest(BaseModel):
     session_id: str
-    question: str
+    question: str = Field(min_length=1, max_length=500)
 
 
 @app.post("/v1/quiz/start")
@@ -136,13 +138,16 @@ def quiz_start():
         "answers": [],
         "question_index": 0,
         "complete": False,
-        "result": None
+        "result": None,
+        "clarification_attempts": 0,
+        "followup_questions": 0,
     }
     return {
         "session_id": session_id,
         "question": QUIZ_QUESTIONS[0],
         "question_number": 1,
-        "total_questions": len(QUIZ_QUESTIONS)
+        "total_questions": len(QUIZ_QUESTIONS),
+        "max_followups": MAX_FOLLOWUP_QUESTIONS,
     }
 
 
@@ -152,6 +157,11 @@ def quiz_answer(req: AnswerRequest):
     session = QUIZ_SESSIONS.get(req.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found. Please start a new quiz.")
+    if session["question_index"] >= len(QUIZ_QUESTIONS):
+        raise HTTPException(
+            status_code=409,
+            detail="This quiz has reached its final question. Submit a clarification or start a new quiz.",
+        )
 
     # Save answer
     session["answers"].append(req.answer)
@@ -178,7 +188,11 @@ def quiz_answer(req: AnswerRequest):
     return {
         "session_id": req.session_id,
         "status": result.get("status"),
-        "result": result
+        "result": result,
+        "clarification_available": (
+            result.get("status") == "low_confidence"
+            and session["clarification_attempts"] < MAX_CLARIFICATION_ATTEMPTS
+        ),
     }
 
 
@@ -188,11 +202,24 @@ def quiz_elaborate(req: AnswerRequest):
     session = QUIZ_SESSIONS.get(req.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found.")
+    result = session.get("result")
+    if (
+        session["question_index"] < len(QUIZ_QUESTIONS)
+        or not result
+        or result.get("status") != "low_confidence"
+    ):
+        raise HTTPException(status_code=409, detail="This quiz is not waiting for a clarification.")
+    if session["clarification_attempts"] >= MAX_CLARIFICATION_ATTEMPTS:
+        raise HTTPException(
+            status_code=409,
+            detail="The clarification limit has been reached. Start a new quiz to try again.",
+        )
 
     process_quiz_input, _ = _import_engine()
 
     # Add elaboration to existing answers and re-score
     session["answers"].append(req.answer)
+    session["clarification_attempts"] += 1
     combined = " ".join(session["answers"])
     result = process_quiz_input(req.session_id, combined)
     session["result"] = result
@@ -201,7 +228,11 @@ def quiz_elaborate(req: AnswerRequest):
     return {
         "session_id": req.session_id,
         "status": result.get("status"),
-        "result": result
+        "result": result,
+        "clarification_available": (
+            result.get("status") == "low_confidence"
+            and session["clarification_attempts"] < MAX_CLARIFICATION_ATTEMPTS
+        ),
     }
 
 
@@ -209,8 +240,18 @@ def quiz_elaborate(req: AnswerRequest):
 def quiz_followup(req: FollowupRequest):
     """Ask a follow-up question after results are shown."""
     session = QUIZ_SESSIONS.get(req.session_id)
-    if not session or not session.get("result"):
+    result = session.get("result") if session else None
+    if (
+        not session
+        or not result
+        or result.get("status") not in ("success", "exists")
+    ):
         raise HTTPException(status_code=404, detail="No completed session found.")
+    if session["followup_questions"] >= MAX_FOLLOWUP_QUESTIONS:
+        raise HTTPException(
+            status_code=429,
+            detail="This quiz session has reached its three-question follow-up limit.",
+        )
 
     try:
         from src.engine.engine import answer_followup
@@ -218,9 +259,11 @@ def quiz_followup(req: FollowupRequest):
         dominant = result.get("dominant", "Visual")
         scores = result.get("scores", {})
         answer = answer_followup(req.question, dominant, scores)
+        session["followup_questions"] += 1
         return {
             "session_id": req.session_id,
-            "answer": answer
+            "answer": answer,
+            "followups_remaining": MAX_FOLLOWUP_QUESTIONS - session["followup_questions"],
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

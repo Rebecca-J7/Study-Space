@@ -1,373 +1,644 @@
 "use client";
-import React, { useState } from "react";
+
+import React, { useEffect, useRef, useState } from "react";
 
 type VarkScores = Record<string, number>;
-
+type ChatMessage = { role: "assistant" | "user"; text: string };
+type RecommendationData = {
+  strategies?: string[];
+  tools?: string[];
+  personalized_tips?: string[];
+  learning_styles?: string[];
+};
 type FinalResult = {
   scores: VarkScores;
   dominant: string;
-  recommendations: {
-    data?: {
-      strategies?: string[];
-      tools?: string[];
-      personalized_tips?: string[];
-    };
-  };
-} | null;
-
+  confidence?: number;
+  learningStyles: string[];
+  recommendations: { data?: RecommendationData } | null;
+};
 type Phase = "quiz" | "elaborate" | "followup" | "concluded";
+
+const VARK_KEYS = ["visual", "auditory", "reading", "kinesthetic"];
+
+function getLearningStyles(scores: VarkScores): string[] {
+  const highest = Math.max(...VARK_KEYS.map((key) => scores[key] ?? 0));
+  return VARK_KEYS.filter((key) => highest - (scores[key] ?? 0) <= 10);
+}
+
+async function readResponse(response: Response) {
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      data?.details ||
+        data?.detail ||
+        data?.error ||
+        `Backend returned HTTP ${response.status}`,
+    );
+  }
+  return data;
+}
 
 const ChatPopup: React.FC = () => {
   const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState<{ role: string; text: string }[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("quiz");
   const [questionNumber, setQuestionNumber] = useState(0);
-  const [finalResult, setFinalResult] = useState<FinalResult>(null);
+  const [totalQuestions, setTotalQuestions] = useState(5);
+  const [followupsRemaining, setFollowupsRemaining] = useState(3);
+  const [finalResult, setFinalResult] = useState<FinalResult | null>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
 
-  const addMessage = (role: string, text: string) => {
-    setMessages((m) => [...m, { role, text }]);
+  useEffect(() => {
+    transcriptRef.current?.scrollTo({
+      top: transcriptRef.current.scrollHeight,
+      behavior: "smooth",
+    });
+  }, [messages, finalResult, loading]);
+
+  const addMessage = (role: ChatMessage["role"], text: string) => {
+    setMessages((current) => [...current, { role, text }]);
   };
 
-  const fetchRecommendations = async (scores: VarkScores, dominant: string) => {
-    try {
-      const recRes = await fetch("/api/study-space/v1/recommendations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ vark_result: { ...scores, dominant } }),
-      });
-      const recData = await recRes.json();
-      setFinalResult({ scores, dominant, recommendations: recData });
-    } catch {
-      addMessage("assistant", "Error fetching recommendations.");
-    }
-  };
-
-  const handleResult = async (result: Record<string, unknown>, _sid: string) => {
-    if (result.status === "low_confidence") {
-      const confidence = result.confidence as number || 0;
-      addMessage("assistant",
-        `🤔 Your responses were a bit vague (confidence: ${confidence}%).\n` +
-        `Could you share more detail about how you like to learn?\n` +
-        `For example: Do you prefer videos, diagrams, reading, or hands-on practice?\n` +
-        `Type 'done' to score anyway.`
+  const fetchRecommendations = async (
+    scores: VarkScores,
+    dominant: string,
+    learningStyles: string[],
+  ) => {
+    const response = await fetch("/api/study-space/v1/recommendations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        vark_result: { ...scores, dominant, learning_styles: learningStyles },
+      }),
+    });
+    const data = await readResponse(response);
+    if (data?.status === "error") {
+      throw new Error(
+        data.message || "Could not generate study recommendations.",
       );
-      setPhase("elaborate");
+    }
+    return data;
+  };
+
+  const handleResult = async (
+    result: Record<string, unknown>,
+    clarificationAvailable = true,
+  ) => {
+    if (result.status === "low_confidence") {
+      const confidence =
+        typeof result.confidence === "number" ? result.confidence : 0;
+      if (clarificationAvailable) {
+        addMessage(
+          "assistant",
+          `I need one more detail before I can make a reliable profile (${confidence}% confidence). What study method helps information stick for you, and what do you usually do with it? You can mention examples like diagrams, discussion, notes, or practice.`,
+        );
+        setPhase("elaborate");
+      } else {
+        addMessage(
+          "assistant",
+          "I still don’t have enough detail to make a reliable profile. Your answers weren’t saved as a result. Start a new quiz and add a little more detail to each answer.",
+        );
+        setPhase("concluded");
+      }
       return;
     }
 
     if (result.status === "incomplete") {
-      const missing = (result.missing as string[] || []).join(", ");
-      addMessage("assistant", `❌ Missing information: ${missing}. Please try again.`);
+      const missing =
+        (result.missing as string[] | undefined)?.join(", ") ||
+        "some VARK areas";
+      addMessage(
+        "assistant",
+        `I couldn't complete the profile (${missing}). Please start a new quiz.`,
+      );
       setPhase("concluded");
       return;
     }
 
     if (result.status === "error") {
-      addMessage("assistant", `❌ Error: ${result.message || "Unknown error"}`);
+      addMessage(
+        "assistant",
+        `Could not score your answers: ${String(result.message || "Unknown error")}`,
+      );
+      setPhase("concluded");
       return;
     }
 
     if (result.status === "success" || result.status === "exists") {
-      const scores = result.scores as VarkScores || {};
-      const dominant = result.dominant as string || "";
-      addMessage("assistant",
-        `✅ Your VARK profile has been saved!\n🏆 Dominant Style: ${dominant} Learner\n\n` +
-        `💬 Want to ask anything about your learning style?\nType your question or 'done' to finish.`
+      const scores = result.scores as VarkScores | undefined;
+      if (!scores || typeof scores !== "object") {
+        throw new Error("Backend response is missing VARK scores.");
+      }
+      const dominant =
+        typeof result.dominant === "string" ? result.dominant : "";
+      const learningStyles =
+        Array.isArray(result.learning_styles) &&
+        result.learning_styles.length > 0
+          ? (result.learning_styles as string[])
+          : getLearningStyles(scores);
+      let recommendations: FinalResult["recommendations"] = null;
+      try {
+        recommendations = await fetchRecommendations(
+          scores,
+          dominant,
+          learningStyles,
+        );
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        addMessage(
+          "assistant",
+          `Your profile was saved, but recommendations could not load: ${detail}`,
+        );
+      }
+
+      setFinalResult({
+        scores,
+        dominant,
+        confidence:
+          typeof result.confidence === "number" ? result.confidence : undefined,
+        learningStyles,
+        recommendations,
+      });
+      setFollowupsRemaining(3);
+      addMessage(
+        "assistant",
+        `Your profile is ready. Your strongest learning mix is ${learningStyles
+          .map((style) => style.charAt(0).toUpperCase() + style.slice(1))
+          .join(
+            " + ",
+          )}. Ask up to 3 questions about your results or study strategies.`,
       );
-      await fetchRecommendations(scores, dominant);
       setPhase("followup");
     }
   };
 
-  // Start quiz on first load
   const startQuiz = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/study-space/v1/quiz/start", { method: "POST" });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        throw new Error(
-          data?.details || data?.detail || data?.error || `Backend returned HTTP ${res.status}`,
-        );
-      }
+      const response = await fetch("/api/study-space/v1/quiz/start", {
+        method: "POST",
+      });
+      const data = await readResponse(response);
       if (!data?.session_id || typeof data.question !== "string") {
-        throw new Error("Backend response is missing the quiz session or first question.");
+        throw new Error(
+          "Backend response is missing the quiz session or first question.",
+        );
       }
       setSessionId(data.session_id);
       setQuestionNumber(1);
-      addMessage("assistant", `${data.question}`);
+      setTotalQuestions(
+        typeof data.total_questions === "number" ? data.total_questions : 5,
+      );
+      setFollowupsRemaining(
+        typeof data.max_followups === "number" ? data.max_followups : 3,
+      );
+      addMessage("assistant", data.question);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      addMessage("assistant", `Error starting quiz: ${detail}`);
+      addMessage("assistant", `Couldn't start the quiz: ${detail}`);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSend = async () => {
-    if (!message.trim()) return;
     const userText = message.trim();
+    if (!userText || loading) return;
     addMessage("user", userText);
     setMessage("");
     setLoading(true);
 
     try {
-      // Handle quit
       if (["quit", "exit"].includes(userText.toLowerCase())) {
-        addMessage("assistant", "👋 Thanks for using Study Space! Good luck studying!");
+        addMessage(
+          "assistant",
+          "Thanks for spending time with Study Space. Good luck with your next study session!",
+        );
         setPhase("concluded");
-        setLoading(false);
         return;
       }
 
-      // Phase: quiz — answering structured questions
+      if (
+        phase === "elaborate" &&
+        ["done", "finished"].includes(userText.toLowerCase())
+      ) {
+        addMessage(
+          "assistant",
+          "No problem. Your quiz is paused without a result. Start a new quiz whenever you're ready.",
+        );
+        setPhase("concluded");
+        return;
+      }
+
+      if (!sessionId) {
+        throw new Error(
+          "Your quiz session is missing. Start a new session and try again.",
+        );
+      }
+
       if (phase === "quiz") {
-        const res = await fetch("/api/study-space/v1/quiz/answer", {
+        const response = await fetch("/api/study-space/v1/quiz/answer", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ session_id: sessionId, answer: userText }),
         });
-        const data = await res.json().catch(() => null);
-        if (!res.ok) {
-          throw new Error(
-            data?.details || data?.detail || data?.error || `Backend returned HTTP ${res.status}`,
-          );
-        }
+        const data = await readResponse(response);
         if (!data?.status || (!data.result && data.status !== "in_progress")) {
-          throw new Error("Backend returned an incomplete quiz answer response.");
+          throw new Error(
+            "Backend returned an incomplete quiz answer response.",
+          );
         }
 
         if (data.status === "in_progress") {
           setQuestionNumber(data.question_number);
+          setTotalQuestions(data.total_questions ?? totalQuestions);
           addMessage("assistant", data.question);
         } else {
-          await handleResult(data.result, data.session_id);
+          await handleResult(data.result, data.clarification_available);
         }
         return;
       }
 
-      // Phase: elaborate — low confidence, asking for more detail
       if (phase === "elaborate") {
-        if (["done", "finished"].includes(userText.toLowerCase())) {
-          // Force score with existing answers
-          const res = await fetch("/api/study-space/v1/quiz/elaborate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ session_id: sessionId, answer: userText }),
-          });
-          const data = await res.json();
-          await handleResult(data.result, data.session_id);
-          return;
-        }
-
-        const res = await fetch("/api/study-space/v1/quiz/elaborate", {
+        const response = await fetch("/api/study-space/v1/quiz/elaborate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ session_id: sessionId, answer: userText }),
         });
-        const data = await res.json();
-        await handleResult(data.result, data.session_id);
+        const data = await readResponse(response);
+        await handleResult(data.result, data.clarification_available);
         return;
       }
 
-      // Phase: followup — post-results Q&A
       if (phase === "followup") {
         if (["done", "finished"].includes(userText.toLowerCase())) {
-          addMessage("assistant", "👋 Thanks for using Study Space! Good luck studying!");
+          addMessage(
+            "assistant",
+            "Thanks for exploring your learning profile. Your results and tips are ready above.",
+          );
           setPhase("concluded");
           return;
         }
 
-        const res = await fetch("/api/study-space/v1/quiz/followup", {
+        const response = await fetch("/api/study-space/v1/quiz/followup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ session_id: sessionId, question: userText }),
         });
-        const data = await res.json();
-        addMessage("assistant", `💡 ${data.answer}`);
-        return;
+        const data = await readResponse(response);
+        setFollowupsRemaining(
+          typeof data.followups_remaining === "number"
+            ? data.followups_remaining
+            : Math.max(0, followupsRemaining - 1),
+        );
+        addMessage(
+          "assistant",
+          data.answer || "I couldn't generate an answer right now.",
+        );
       }
-
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      addMessage("assistant", `Error connecting to backend: ${detail}`);
+      addMessage("assistant", `Couldn't connect to the backend: ${detail}`);
     } finally {
       setLoading(false);
     }
   };
 
+  const resetSession = () => {
+    setSessionId(null);
+    setMessages([]);
+    setPhase("quiz");
+    setQuestionNumber(0);
+    setTotalQuestions(5);
+    setFollowupsRemaining(3);
+    setMessage("");
+    setFinalResult(null);
+  };
+
+  const progress = totalQuestions
+    ? Math.min((questionNumber / totalQuestions) * 100, 100)
+    : 0;
+
   return (
-    <div className="chat-popup mx-auto mt-20 relative flex w-full justify-center">
-      <div className="chat-scene relative flex items-end">
+    <section aria-labelledby="quiz-title" className="mx-auto w-full max-w-5xl">
+      <div className="mb-5 text-left sm:mb-7">
+        <p className="text-xs font-semibold uppercase tracking-[0.24em] text-cyan-200/80">
+          Your personal study map
+        </p>
+        <h2
+          id="quiz-title"
+          className="mt-2 text-2xl font-semibold text-white sm:text-3xl"
+        >
+          Find your learning mix
+        </h2>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300 sm:text-base">
+          Five thoughtful prompts turn your real study habits into practical
+          ideas—not a fixed label.
+        </p>
+      </div>
 
-        {/* Stars */}
-        {[
-          { left: "calc(-20% - 20px)", top: "calc(-30% - 10px)", delay: "0s" },
-          { left: "calc(0% - 10px)", top: "calc(-10% - 6px)", delay: "0.2s" },
-          { left: "calc(12% - 6px)", top: "calc(-22% - 10px)", delay: "0.4s" },
-          { left: "calc(28% - 8px)", top: "calc(-8% - 6px)", delay: "0.6s" },
-          { left: "calc(46% - 4px)", top: "calc(-28% - 14px)", delay: "0.3s" },
-          { left: "calc(68% - 10px)", top: "calc(-12% - 8px)", delay: "0.5s" },
-          { left: "calc(96% + 6px)", top: "calc(-26% - 12px)", delay: "0.2s" },
-          { left: "calc(-18% - 8px)", top: "calc(40% + 6px)", delay: "0.7s" },
-          { left: "calc(6% - 6px)", top: "calc(82% + 10px)", delay: "0.4s" },
-          { left: "calc(30% - 8px)", top: "calc(64% + 8px)", delay: "0.9s" },
-          { left: "calc(52% - 6px)", top: "calc(78% + 12px)", delay: "0.2s" },
-          { left: "calc(74% - 10px)", top: "calc(62% + 6px)", delay: "0.6s" },
-          { left: "calc(110% + 12px)", top: "calc(74% + 8px)", delay: "0.8s" },
-          { left: "calc(50% - 10px)", top: "calc(-40% - 18px)", delay: "0.15s" },
-          { left: "calc(18% - 8px)", top: "calc(100% + 18px)", delay: "0.35s" },
-        ].map((s, i) => (
-          <span key={i} className={`chat-star star-${i + 1}`} />
-        ))}
-
-        {/* Planets */}
-        {[
-          { left: "calc(-12% - 24px)", top: "calc(-48% - 24px)", size: 44, bg: "radial-gradient(circle at 30% 30%, #ffd4f0, #9b59ff)", delay: "0s" },
-          { left: "calc(50% - 26px)", top: "calc(-1% - 5px)", size: 48, bg: "radial-gradient(circle at 30% 30%, #9be6ff, #6b8cff)", delay: "0.25s" },
-          { left: "calc(100% + 12px)", top: "calc(-40% - 10px)", size: 40, bg: "radial-gradient(circle at 30% 30%, #ffd7a8, #ff7ab6)", delay: "0.6s" },
-          { left: "calc(102% + 120px)", top: "20%", size: 38, bg: "radial-gradient(circle at 30% 30%, #c7a7ff, #5ee7a3)", delay: "0.2s" },
-          { left: "calc(90% - 18px)", top: "calc(120% + 18px)", size: 46, bg: "radial-gradient(circle at 30% 30%, #9bffea, #4b6bff)", delay: "0.45s" },
-          { left: "calc(10% - 18px)", top: "calc(130% + 24px)", size: 36, bg: "radial-gradient(circle at 30% 30%, #ffd4f0, #ffb86b)", delay: "0.15s" },
-          { left: "calc(-18% - 22px)", top: "36%", size: 40, bg: "radial-gradient(circle at 30% 30%, #b99bff, #ff9bdb)", delay: "0.5s" }
-        ].map((p, i) => (
-          <div key={`planet-${i}`} className={`floating-planet planet-${i + 1}`} />
-        ))}
-
-        <div className="chat-box w-[720px] md:w-[640px] rounded-xl border border-white/10 bg-gradient-to-br from-[#0b1226]/80 via-[#241033]/60 to-[#0b1426]/80 p-8 text-lg text-gray-100 shadow-2xl z-20">
-
-          <div className="mt-4 max-h-96 overflow-y-auto rounded bg-white/5 p-6 text-base text-gray-200">
-
-            {/* Welcome screen before quiz starts */}
-            {messages.length === 0 && (
-              <div>
-                <p className="text-lg">🎓 Welcome to Study Space!</p>
-                <hr className="my-3 border-white/10" />
-                <p className="text-base">I'll ask you 5 questions to discover your VARK learning style.</p>
-                <p className="mt-3 text-sm text-gray-400">Click "Start Quiz" to begin!</p>
-              </div>
-            )}
-
-            {/* Chat messages */}
-            {messages.map((m, i) => (
-              <div key={i} className={`mb-4 ${m.role === "user" ? "text-right" : "text-left"}`}>
-                <div className={`inline-block rounded-xl px-4 py-3 ${m.role === "user" ? "bg-white/10" : "bg-white/6"}`}>
-                  <pre className="whitespace-pre-wrap text-base text-gray-200">{m.text}</pre>
-                </div>
-              </div>
-            ))}
-
-            {/* VARK Results Card */}
-            {finalResult && (
-              <div className="mt-3 rounded-xl border border-white/10 bg-gradient-to-br from-[#071226]/60 to-[#1b0f1f]/60 p-4 text-sm text-gray-100">
-                <h4 className="text-sm font-semibold mb-2">📊 Your VARK Profile</h4>
-                <div className="space-y-2">
-                  {Object.entries(finalResult.scores).map(([k, v]) => (
-                    <div key={k} className="flex items-center gap-3">
-                      <div className="w-24 text-xs text-gray-300">{k.charAt(0).toUpperCase() + k.slice(1)}</div>
-                      <div className="flex-1 h-3 bg-white/10 rounded overflow-hidden">
-                        <div className="h-3 bg-gradient-to-r from-pink-400 to-violet-500" style={{ width: `${v}%` }} />
-                      </div>
-                      <div className="w-12 text-right text-xs">{v}%</div>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-3">
-                  <h5 className="text-xs font-semibold">📚 Recommended Strategies</h5>
-                  <ul className="list-disc list-inside text-xs mt-1">
-                    {(finalResult.recommendations?.data?.strategies || []).slice(0, 5).map((s, i) => (
-                      <li key={i}>{s}</li>
-                    ))}
-                  </ul>
-                </div>
-                <div className="mt-2">
-                  <h5 className="text-xs font-semibold">🛠 Tools</h5>
-                  <div className="text-xs mt-1">{(finalResult.recommendations?.data?.tools || []).join(", ")}</div>
-                </div>
-                {(finalResult.recommendations?.data?.personalized_tips?.length ?? 0) > 0 && (
-                  <div className="mt-2">
-                    <h5 className="text-xs font-semibold">✨ Personalized Tips</h5>
-                    <ul className="list-disc list-inside text-xs mt-1">
-                      {finalResult.recommendations.data?.personalized_tips?.slice(0, 3).map((t, i) => (
-                        <li key={i}>{t}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {loading && <p className="text-base text-gray-300">Thinking…</p>}
-
-            {phase === "concluded" && (
-              <div className="mt-2 rounded bg-white/5 p-2 text-xs text-gray-300">
-                Session concluded. Click "Start New Session" to try again.
-              </div>
-            )}
+      <div className="overflow-hidden rounded-3xl border border-white/10 bg-slate-950/70 text-left shadow-[0_24px_80px_rgba(4,8,28,0.5)] backdrop-blur-xl">
+        <div className="flex flex-col gap-3 border-b border-white/10 bg-white/[0.03] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+          <div>
+            <p className="text-sm font-semibold text-white">
+              Study Space guide
+            </p>
+            <p className="mt-1 text-xs text-slate-400">
+              Private, focused, and built around your answers
+            </p>
           </div>
+          <div className="flex flex-wrap gap-2 text-xs text-slate-300">
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5">
+              5 questions
+            </span>
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5">
+              About 2 minutes
+            </span>
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5">
+              Mixed styles welcome
+            </span>
+          </div>
+        </div>
 
-          {/* Input area */}
-          <div className="mt-5 flex gap-3">
-            {/* Show Start Quiz button before quiz begins */}
-            {messages.length === 0 ? (
-              <button
-                onClick={startQuiz}
-                disabled={loading}
-                className="w-full rounded bg-gradient-to-r from-pink-400 to-violet-500 px-5 py-3 text-lg font-semibold text-black shadow-lg"
-              >
-                🚀 Start Quiz
-              </button>
-            ) : (
-              <>
-                <input
-                  aria-label="Type a message"
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && !loading && handleSend()}
-                  placeholder={
-                    phase === "followup" ? "Ask a question about your results..." :
-                    phase === "elaborate" ? "Share more detail, or type 'done'..." :
-                    phase === "concluded" ? "Session ended." :
-                    "Type your answer..."
-                  }
-                  disabled={phase === "concluded" || loading}
-                  className="flex-1 rounded border border-white/10 bg-transparent px-4 py-3 text-lg text-white placeholder:text-gray-400"
-                />
-                <button
-                  disabled={phase === "concluded" || loading}
-                  onClick={handleSend}
-                  className="rounded bg-gradient-to-r from-pink-400 to-violet-500 px-5 py-3 text-lg font-semibold text-black shadow-lg"
-                >
-                  Send
-                </button>
-              </>
-            )}
-            <button
-              onClick={() => {
-                setSessionId(null);
-                setMessages([]);
-                setPhase("quiz");
-                setQuestionNumber(0);
-                setMessage("");
-                setFinalResult(null);
-              }}
-              className="ml-2 rounded-lg bg-gradient-to-r from-cyan-400 to-green-400 px-5 py-3 text-lg font-semibold text-black shadow-md"
+        {(phase === "quiz" || phase === "elaborate") && questionNumber > 0 && (
+          <div className="px-4 pt-5 sm:px-7">
+            <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
+              <span>
+                {phase === "elaborate"
+                  ? "One quick clarification"
+                  : "Your progress"}
+              </span>
+              <span>
+                {questionNumber} of {totalQuestions}
+              </span>
+            </div>
+            <div
+              aria-label={`Question ${questionNumber} of ${totalQuestions}`}
+              aria-valuemax={totalQuestions}
+              aria-valuemin={0}
+              aria-valuenow={questionNumber}
+              className="h-1.5 overflow-hidden rounded-full bg-white/10"
+              role="progressbar"
             >
-              Start New Session
-            </button>
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-cyan-300 to-violet-400 transition-[width] duration-500"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
           </div>
+        )}
 
-          {/* Progress indicator during quiz */}
-          {phase === "quiz" && questionNumber > 0 && (
-            <div className="mt-3 text-xs text-gray-400 text-center">
-              Question {questionNumber} of 5
+        <div
+          aria-live="polite"
+          className="max-h-[34rem] min-h-64 space-y-4 overflow-y-auto px-4 py-5 sm:min-h-80 sm:px-7 sm:py-7"
+          ref={transcriptRef}
+          role="log"
+        >
+          {messages.length === 0 && (
+            <div className="grid gap-6 py-3 sm:grid-cols-[1.2fr_0.8fr] sm:items-center">
+              <div>
+                <p className="text-xl font-medium text-white">
+                  A better study rhythm starts with noticing.
+                </p>
+                <p className="mt-3 text-sm leading-6 text-slate-300">
+                  Share what actually helps you understand, remember, and use
+                  new ideas. Your results will reflect your strongest
+                  combination of visual, auditory, reading, and hands-on
+                  approaches.
+                </p>
+              </div>
+              <div className="rounded-2xl border border-violet-300/15 bg-violet-300/[0.06] p-4">
+                <p className="text-sm font-medium text-violet-100">
+                  A small note
+                </p>
+                <p className="mt-2 text-xs leading-5 text-slate-300">
+                  People often use more than one way to learn. Treat your
+                  profile as a flexible starting point.
+                </p>
+              </div>
             </div>
           )}
+
+          {messages.map((item, index) => (
+            <div
+              key={`${item.role}-${index}`}
+              className={`flex ${item.role === "user" ? "justify-end" : "justify-start"}`}
+            >
+              <div
+                className={`max-w-[92%] rounded-2xl px-4 py-3 sm:max-w-[82%] ${
+                  item.role === "user"
+                    ? "rounded-br-md bg-violet-400/20 text-violet-50"
+                    : "rounded-bl-md border border-white/[0.07] bg-white/[0.045] text-slate-200"
+                }`}
+              >
+                <p className="whitespace-pre-wrap text-sm leading-6">
+                  {item.text}
+                </p>
+              </div>
+            </div>
+          ))}
+
+          {finalResult && (
+            <div className="rounded-2xl border border-cyan-200/15 bg-gradient-to-br from-cyan-300/[0.08] to-violet-300/[0.08] p-4 sm:p-6">
+              <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-100/80">
+                    Your profile
+                  </p>
+                  <h3 className="mt-1 text-xl font-semibold text-white">
+                    {finalResult.learningStyles
+                      .map(
+                        (style) =>
+                          style.charAt(0).toUpperCase() + style.slice(1),
+                      )
+                      .join(" + ")}{" "}
+                    learner
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-300">
+                    {finalResult.learningStyles.length > 1
+                      ? "A blended profile: combine these approaches when you study."
+                      : `${finalResult.dominant} is your strongest signal; other approaches can still help.`}
+                  </p>
+                </div>
+                {finalResult.confidence !== undefined && (
+                  <span className="w-fit rounded-full border border-white/10 bg-slate-950/30 px-3 py-1.5 text-xs text-slate-300">
+                    Profile confidence {finalResult.confidence}%
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-5 space-y-3">
+                {VARK_KEYS.map((key) => {
+                  const score = Math.max(
+                    0,
+                    Math.min(100, finalResult.scores[key] ?? 0),
+                  );
+                  return (
+                    <div
+                      key={key}
+                      className="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-3"
+                    >
+                      <span className="text-xs capitalize text-slate-300">
+                        {key}
+                      </span>
+                      <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-cyan-300 to-violet-400"
+                          style={{ width: `${score}%` }}
+                        />
+                      </div>
+                      <span className="text-right text-xs tabular-nums text-slate-300">
+                        {score}%
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {finalResult.recommendations?.data && (
+                <div className="mt-6 grid gap-5 border-t border-white/10 pt-5 md:grid-cols-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-white">
+                      Strategies for your whole profile
+                    </h4>
+                    <ul className="mt-2 space-y-2 text-sm leading-5 text-slate-300">
+                      {(finalResult.recommendations.data.personalized_tips
+                        ?.length
+                        ? finalResult.recommendations.data.personalized_tips
+                        : finalResult.recommendations.data.strategies || []
+                      )
+                        .slice(0, 4)
+                        .map((tip, index) => (
+                          <li key={`${index}-${tip}`} className="flex gap-2">
+                            <span className="text-cyan-200" aria-hidden="true">
+                              ✦
+                            </span>
+                            <span>{tip}</span>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-semibold text-white">
+                      Helpful tools
+                    </h4>
+                    <p className="mt-2 text-sm leading-5 text-slate-300">
+                      {(finalResult.recommendations.data.tools || []).join(
+                        " · ",
+                      ) || "Try a mix of notes, audio, visuals, and practice."}
+                    </p>
+                    <p className="mt-4 text-xs leading-5 text-slate-400">
+                      Use these as experiments. Keep what works for the topic
+                      and moment.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {loading && (
+            <p className="text-sm text-slate-400" role="status">
+              Thinking through your answers…
+            </p>
+          )}
+          {phase === "followup" && followupsRemaining > 0 && (
+            <p className="text-xs text-slate-400">
+              {followupsRemaining}{" "}
+              {followupsRemaining === 1 ? "question" : "questions"} left for
+              this profile.
+            </p>
+          )}
+          {phase === "followup" && followupsRemaining === 0 && (
+            <p className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm text-slate-300">
+              That’s the end of this profile’s chat. Your results and study tips
+              are ready above.
+            </p>
+          )}
+          {phase === "concluded" && messages.length > 0 && (
+            <p className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs text-slate-400">
+              This session has ended. Start a new session whenever you’re ready.
+            </p>
+          )}
+        </div>
+
+        <div className="border-t border-white/10 bg-slate-950/40 p-4 sm:px-7 sm:py-5">
+          {messages.length === 0 ? (
+            <button
+              className="w-full rounded-xl bg-gradient-to-r from-cyan-200 to-violet-300 px-5 py-3.5 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
+              disabled={loading}
+              onClick={startQuiz}
+              type="button"
+            >
+              {loading ? "Starting…" : "Begin the quiz"}
+            </button>
+          ) : (
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="min-w-0 flex-1">
+                <label className="sr-only" htmlFor="study-space-answer">
+                  Your answer
+                </label>
+                <textarea
+                  id="study-space-answer"
+                  className="min-h-12 w-full resize-y rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm leading-5 text-white outline-none transition placeholder:text-slate-500 focus:border-cyan-200/50 focus:ring-2 focus:ring-cyan-200/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={
+                    loading ||
+                    phase === "concluded" ||
+                    (phase === "followup" && followupsRemaining === 0)
+                  }
+                  maxLength={1200}
+                  onChange={(event) => setMessage(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey && !loading) {
+                      event.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                  placeholder={
+                    phase === "followup"
+                      ? "Ask about your profile or study tips…"
+                      : phase === "elaborate"
+                        ? "Add one detail, or type “done” to stop…"
+                        : phase === "concluded"
+                          ? "This session has ended."
+                          : "Share your answer… (Shift + Enter for a new line)"
+                  }
+                  value={message}
+                />
+                <p className="mt-1 text-right text-[11px] text-slate-500">
+                  {message.length}/1200
+                </p>
+              </div>
+              <button
+                className="rounded-xl bg-gradient-to-r from-cyan-200 to-violet-300 px-6 py-3 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 sm:self-start"
+                disabled={
+                  loading ||
+                  !message.trim() ||
+                  phase === "concluded" ||
+                  (phase === "followup" && followupsRemaining === 0)
+                }
+                onClick={() => void handleSend()}
+                type="button"
+              >
+                Send
+              </button>
+            </div>
+          )}
+
+          <button
+            className="mt-3 w-full rounded-xl border border-white/10 px-4 py-2.5 text-xs font-medium text-slate-300 transition hover:border-white/25 hover:bg-white/[0.04] sm:w-auto"
+            disabled={loading}
+            onClick={resetSession}
+            type="button"
+          >
+            Start a new session
+          </button>
         </div>
       </div>
-    </div>
+    </section>
   );
 };
 

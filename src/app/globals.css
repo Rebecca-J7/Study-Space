@@ -5,6 +5,10 @@
 @tailwind components;
 @tailwind utilities;
 
+html {
+	scroll-behavior: smooth;
+}
+
 :root {
 	--star-color: rgba(255,255,255,0.9);
 	--star-color-2: rgba(173, 92, 255, 0.85);
@@ -39,10 +43,12 @@ html, body, #__next {
 }
 
 .space-bg::before {
-	background-image: radial-gradient(var(--star-color) 1px, transparent 1px), radial-gradient(var(--star-color-2) 1.4px, transparent 1.4px);
-	background-size: 2px 2px, 6px 6px;
-	opacity: 0.9;
+	background-image: radial-gradient(var(--star-color) 1px, transparent 1.4px), radial-gradient(var(--star-color-2) 1.3px, transparent 1.7px);
+	background-size: 97px 97px, 151px 151px;
+	background-position: 17px 29px, 63px 74px;
+	opacity: 0.48;
 	transform: translateZ(0);
+	animation: star-drift 100s linear infinite;
 }
 
 .space-bg::after {
@@ -56,6 +62,84 @@ html, body, #__next {
 	0% { opacity: 0.1; transform: translateY(0); }
 	50% { opacity: 0.4; transform: translateY(-10px); }
 	100% { opacity: 0.1; transform: translateY(0); }
+}
+
+@keyframes star-drift {
+	to { transform: translateY(-97px); }
+}
+
+.ambient-space {
+	position: fixed;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+	z-index: 1;
+}
+
+.ambient-star {
+	position: absolute;
+	width: 3px;
+	height: 3px;
+	border-radius: 50%;
+	background: #f3f5ff;
+	box-shadow: 0 0 8px 2px rgba(205, 214, 255, 0.42);
+	opacity: 0.72;
+	animation: star-twinkle 4.5s ease-in-out infinite;
+}
+
+@keyframes star-twinkle {
+	0%, 100% { opacity: 0.32; transform: scale(0.8); }
+	50% { opacity: 0.95; transform: scale(1.35); }
+}
+
+.ambient-planet {
+	position: absolute;
+	display: block;
+	border: 1px solid rgba(222, 219, 255, 0.18);
+	border-radius: 50%;
+	box-shadow: 0 0 42px rgba(139, 119, 255, 0.12), inset -10px -8px 18px rgba(4, 8, 28, 0.35);
+	opacity: 0.48;
+	animation: float-planet 11s ease-in-out infinite;
+}
+
+.ambient-planet--ringed {
+	top: 13%;
+	right: 9%;
+	width: 82px;
+	height: 82px;
+	background: radial-gradient(circle at 30% 28%, #d2d1ff 0, #8b83df 32%, #42406e 78%);
+}
+
+.ambient-planet--ringed::after {
+	position: absolute;
+	top: 44%;
+	left: -34%;
+	width: 168%;
+	height: 34%;
+	border: 1px solid rgba(222, 219, 255, 0.42);
+	border-radius: 50%;
+	content: "";
+	transform: rotate(-24deg);
+}
+
+.ambient-planet--small {
+	top: 56%;
+	left: 6%;
+	width: 42px;
+	height: 42px;
+	background: radial-gradient(circle at 32% 28%, #a9eaff 0, #627fc5 46%, #313a6b 82%);
+	animation-delay: -3s;
+	animation-duration: 13s;
+}
+
+.ambient-planet--tiny {
+	right: 15%;
+	bottom: 12%;
+	width: 28px;
+	height: 28px;
+	background: radial-gradient(circle at 30% 26%, #ffd7e8 0, #bb78b4 44%, #65436e 86%);
+	animation-delay: -6s;
+	animation-duration: 9s;
 }
 
 /* Floating planet styles */
@@ -253,4 +337,40 @@ main, header, footer, .chat-popup {
 .planet-5 { left: calc(90% - 18px); top: calc(120% + 18px); width: 46px; height: 46px; background: radial-gradient(circle at 30% 30%, #9bffea, #4b6bff); animation-delay: 0.45s; }
 .planet-6 { left: calc(10% - 18px); top: calc(130% + 24px); width: 36px; height: 36px; background: radial-gradient(circle at 30% 30%, #ffd4f0, #ffb86b); animation-delay: 0.15s; }
 .planet-7 { left: calc(-18% - 22px); top: 36%; width: 40px; height: 40px; background: radial-gradient(circle at 30% 30%, #b99bff, #ff9bdb); animation-delay: 0.5s; }
+
+@media (max-width: 640px) {
+	.ambient-planet--ringed {
+		top: 17%;
+		right: -24px;
+		width: 58px;
+		height: 58px;
+	}
+
+	.ambient-planet--small {
+		top: 62%;
+		left: -14px;
+		width: 32px;
+		height: 32px;
+	}
+
+	.ambient-planet--tiny {
+		right: 8%;
+		bottom: 8%;
+		width: 22px;
+		height: 22px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html {
+		scroll-behavior: auto;
+	}
+
+	*, *::before, *::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		scroll-behavior: auto !important;
+		transition-duration: 0.01ms !important;
+	}
+}
 
