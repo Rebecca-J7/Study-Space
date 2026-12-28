@@ -21,20 +21,16 @@ sys.path.append(str(ROOT))
 
 load_dotenv()
 
-local_agent = None
-
-
 def _import_engine():
-    global local_agent
     try:
         from src.engine.engine import process_quiz_input
         from src.engine.recommender import get_recommendations
-        import agent as local_agent_mod
-        local_agent = local_agent_mod
         return process_quiz_input, get_recommendations
-    except Exception as e:
-        # Return None to indicate missing optional dependencies
-        return None, None
+    except ImportError as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Backend AI dependency import failed: {e}",
+        ) from e
 
 
 class QuizRequest(BaseModel):
@@ -68,8 +64,6 @@ SERVICE_ACCOUNT_FILE = os.environ.get("SERVICE_ACCOUNT_FILE")
 @app.post("/v1/process_quiz")
 def process_quiz(req: QuizRequest):
     process_quiz_input, _ = _import_engine()
-    if process_quiz_input is None:
-        raise HTTPException(status_code=503, detail="Backend AI dependencies not installed. See study-space/README_INTEGRATION.md")
     session_id = req.session_id or str(uuid.uuid4())
     try:
         result = process_quiz_input(session_id, req.input)
@@ -81,8 +75,6 @@ def process_quiz(req: QuizRequest):
 @app.post("/v1/recommendations")
 def recommendations(req: VarkRequest):
     _, get_recommendations = _import_engine()
-    if get_recommendations is None:
-        raise HTTPException(status_code=503, detail="Backend AI dependencies not installed. See study-space/README_INTEGRATION.md")
     try:
         return get_recommendations(req.vark_result)
     except Exception as e:
@@ -91,10 +83,13 @@ def recommendations(req: VarkRequest):
 
 @app.post("/v1/agent")
 def agent(req: AgentRequest):
-    # Ensure agent module is available
-    process_quiz_input, get_recommendations = _import_engine()
-    if local_agent is None:
-        raise HTTPException(status_code=503, detail="Agent dependencies not installed. See study-space/README_INTEGRATION.md")
+    try:
+        import agent as local_agent
+    except Exception as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Agent dependencies or configuration unavailable: {e}",
+        ) from e
     try:
         text = local_agent.run_agent(req.prompt)
         return {"response": text}
@@ -174,8 +169,6 @@ def quiz_answer(req: AnswerRequest):
 
     # All questions answered — score them
     process_quiz_input, _ = _import_engine()
-    if process_quiz_input is None:
-        raise HTTPException(status_code=503, detail="Backend AI dependencies not installed.")
 
     combined = " ".join(session["answers"])
     result = process_quiz_input(req.session_id, combined)
@@ -197,8 +190,6 @@ def quiz_elaborate(req: AnswerRequest):
         raise HTTPException(status_code=404, detail="Session not found.")
 
     process_quiz_input, _ = _import_engine()
-    if process_quiz_input is None:
-        raise HTTPException(status_code=503, detail="Backend AI dependencies not installed.")
 
     # Add elaboration to existing answers and re-score
     session["answers"].append(req.answer)

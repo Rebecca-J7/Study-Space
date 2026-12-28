@@ -247,23 +247,24 @@ pytest -q
 Expected output when all tests pass:
 
 ```
-41 passed in X.XX s
+43 passed in X.XX s
 ```
 
 **Test coverage by layer:**
 
 | Layer | File | Tests |
 |---|---|---|
+| API | `tests/test_api.py` | 1 test |
 | Storage | `tests/storage/test_storage.py` | 4 tests |
 | Recommender | `tests/engine/test_recommender.py` | 3 tests |
-| Engine | `tests/engine/test_engine.py` | 11 tests |
+| Engine | `tests/engine/test_engine.py` | 12 tests |
 | Interface | `tests/interface/test_interface.py` | 23 tests |
-| **Total** | | **41 tests** |
+| **Total** | | **43 tests** |
 
 **What is tested:**
 
 - Storage: mocked save and duplicate detection, missing fields, ADC credential fallback
-- Engine: VARK extraction, reflection validation, confidence threshold, low confidence blocking storage, post-results Q&A
+- Engine: VARK extraction, reflection validation, confidence threshold, extraction error reporting, low confidence blocking storage, post-results Q&A
 - Interface: all format_response statuses, run_session flow, structured quiz flow, vague answer elaboration loop, post-results Q&A, quit/done handling
 
 The automated tests mock Google Sheets and do not write test rows to your real spreadsheet. To verify the live connection, run a quiz with valid Vertex AI credentials and confirm its result appears in the shared `StudySpaceResults` sheet.

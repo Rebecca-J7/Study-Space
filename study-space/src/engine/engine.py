@@ -88,13 +88,7 @@ def process_quiz_input(session_id: str, user_input: str) -> dict:
         return extraction
 
     if extraction["status"] != "success":
-        data = extraction.get("data", {})
-        if not data:
-            return {"status": "incomplete", "missing": ["visual", "auditory", "reading", "kinesthetic"]}
-        reflection = reflect_on_scores(data)
-        if not reflection["complete"]:
-            return {"status": "incomplete", "missing": reflection["missing"]}
-        return {"status": "error", "message": "Could not extract scores."}
+        return extraction
 
     scores = extraction["data"]
     reflection = reflect_on_scores(scores)

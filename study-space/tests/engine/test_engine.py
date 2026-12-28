@@ -55,11 +55,22 @@ def test_process_quiz_input_success():
         )
     assert result["status"] == "success"
 
-def test_process_quiz_input_incomplete():
+def test_process_quiz_input_malformed_scores_returns_error():
     incomplete = {"visual": 40}
     with patch("src.engine.engine._get_client", return_value=make_mock_model(incomplete)):
         result = process_quiz_input("session_engine_002", "I like things.")
-    assert result["status"] in ["incomplete", "success", "exists"]
+    assert result["status"] == "error"
+    assert result["message"] == "Could not extract scores."
+
+
+def test_process_quiz_input_surfaces_extraction_error():
+    with patch("src.engine.engine._get_client", side_effect=RuntimeError("Vertex permission denied")):
+        with patch("src.engine.engine.save_quiz_progress") as mock_save:
+            result = process_quiz_input("session_engine_003", "Detailed quiz answers.")
+
+    assert result["status"] == "error"
+    assert "Vertex permission denied" in result["message"]
+    mock_save.assert_not_called()
 
 def test_extract_low_confidence_vague_input():
     """Vague input should return low_confidence status."""
