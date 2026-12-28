@@ -248,7 +248,7 @@ pytest -q
 Expected output when all tests pass:
 
 ```
-50 passed in X.XX s
+51 passed in X.XX s
 ```
 
 **Test coverage by layer:**
@@ -256,11 +256,11 @@ Expected output when all tests pass:
 | Layer | File | Tests |
 |---|---|---|
 | API | `tests/test_api.py` | 4 tests |
-| Storage | `tests/storage/test_storage.py` | 4 tests |
+| Storage | `tests/storage/test_storage.py` | 5 tests |
 | Recommender | `tests/engine/test_recommender.py` | 3 tests |
 | Engine | `tests/engine/test_engine.py` | 16 tests |
 | Interface | `tests/interface/test_interface.py` | 23 tests |
-| **Total** | | **50 tests** |
+| **Total** | | **51 tests** |
 
 **What is tested:**
 
