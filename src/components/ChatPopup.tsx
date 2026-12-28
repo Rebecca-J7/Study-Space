@@ -129,7 +129,15 @@ const ChatPopup: React.FC = () => {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ session_id: sessionId, answer: userText }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(
+            data?.details || data?.detail || data?.error || `Backend returned HTTP ${res.status}`,
+          );
+        }
+        if (!data?.status || (!data.result && data.status !== "in_progress")) {
+          throw new Error("Backend returned an incomplete quiz answer response.");
+        }
 
         if (data.status === "in_progress") {
           setQuestionNumber(data.question_number);
@@ -182,8 +190,9 @@ const ChatPopup: React.FC = () => {
         return;
       }
 
-    } catch {
-      addMessage("assistant", "Error connecting to backend.");
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      addMessage("assistant", `Error connecting to backend: ${detail}`);
     } finally {
       setLoading(false);
     }

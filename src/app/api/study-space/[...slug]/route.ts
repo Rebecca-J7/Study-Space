@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 
+export const maxDuration = 60
+
 const BACKEND = process.env.STUDYSPACE_BACKEND
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ slug: string[] }> }) {
