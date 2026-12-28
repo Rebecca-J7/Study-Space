@@ -47,12 +47,13 @@ def test_reflect_incomplete_scores():
     assert "auditory" in result["missing"]
 
 def test_process_quiz_input_success():
-    with patch("src.engine.engine._get_client", return_value=make_mock_model()):
+    with patch("src.engine.engine._get_client", return_value=make_mock_model()), \
+            patch("src.engine.engine.save_quiz_progress", return_value={"status": "success"}):
         result = process_quiz_input(
             "session_engine_001",
             "I always draw diagrams and watch videos. I rarely read textbooks."
         )
-    assert result["status"] in ["success", "exists"]
+    assert result["status"] == "success"
 
 def test_process_quiz_input_incomplete():
     incomplete = {"visual": 40}

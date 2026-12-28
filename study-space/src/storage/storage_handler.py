@@ -1,4 +1,6 @@
 import gspread
+import google.auth
+from google.auth.exceptions import DefaultCredentialsError
 from google.oauth2.service_account import Credentials
 from google.oauth2 import service_account
 from dotenv import load_dotenv
@@ -17,8 +19,8 @@ load_dotenv()
 
 
 def _get_credentials():
-    """Load credentials from file or environment variable."""
-    # Try environment variable first (Railway)
+    """Load service-account credentials or fall back to Application Default Credentials."""
+    # Prefer an explicitly supplied service-account credential.
     creds_json = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS_JSON")
     if creds_json:
         creds_dict = json.loads(creds_json)
@@ -31,13 +33,20 @@ def _get_credentials():
     if os.path.exists(service_path):
         return Credentials.from_service_account_file(service_path, scopes=SCOPES)
 
-    return None
+    try:
+        credentials, _ = google.auth.default(scopes=SCOPES)
+        return credentials
+    except DefaultCredentialsError:
+        return None
 
 
 def _get_sheet():
     creds = _get_credentials()
     if creds is None:
-        raise Exception("No credentials found. Set GOOGLE_APPLICATION_CREDENTIALS_JSON or provide service_account.json.")
+        raise Exception(
+            "No Google credentials found. Set GOOGLE_APPLICATION_CREDENTIALS_JSON, "
+            "configure SERVICE_ACCOUNT_FILE, or set up Application Default Credentials."
+        )
     client = gspread.authorize(creds)
     sheet_name = os.environ.get("GOOGLE_SHEET_NAME", "StudySpaceResults")
     ss = client.open(sheet_name)

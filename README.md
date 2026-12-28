@@ -164,8 +164,10 @@ pip install -r requirements.txt
 #### 3. Configure Application Default Credentials (ADC)
 
 ```bash
-bash <(curl -sSL https://storage.googleapis.com/cloud-samples-data/adc/setup_adc.sh)
+gcloud auth application-default login
 ```
+
+On Windows, run `gcloud.cmd auth application-default login` from PowerShell if the `gcloud` command is blocked by script execution policy.
 
 #### 4. Set Up Backend Environment Variables
 
@@ -223,7 +225,7 @@ Create a `.env.local` file in the repo root:
 STUDYSPACE_BACKEND=http://localhost:8001
 ```
 
-For production, set `STUDYSPACE_BACKEND` to your deployed Railway backend URL.
+For production, set `STUDYSPACE_BACKEND` to your deployed Cloud Run backend URL.
 
 #### 10. Run the Frontend
 
@@ -245,24 +247,26 @@ pytest -q
 Expected output when all tests pass:
 
 ```
-40 passed in X.XX s
+41 passed in X.XX s
 ```
 
 **Test coverage by layer:**
 
 | Layer | File | Tests |
 |---|---|---|
-| Storage | `tests/storage/test_storage.py` | 3 tests |
+| Storage | `tests/storage/test_storage.py` | 4 tests |
 | Recommender | `tests/engine/test_recommender.py` | 3 tests |
 | Engine | `tests/engine/test_engine.py` | 11 tests |
 | Interface | `tests/interface/test_interface.py` | 23 tests |
-| **Total** | | **40 tests** |
+| **Total** | | **41 tests** |
 
 **What is tested:**
 
-- Storage: happy path save, duplicate detection, missing fields
+- Storage: mocked save and duplicate detection, missing fields, ADC credential fallback
 - Engine: VARK extraction, reflection validation, confidence threshold, low confidence blocking storage, post-results Q&A
 - Interface: all format_response statuses, run_session flow, structured quiz flow, vague answer elaboration loop, post-results Q&A, quit/done handling
+
+The automated tests mock Google Sheets and do not write test rows to your real spreadsheet. To verify the live connection, run a quiz with valid Vertex AI credentials and confirm its result appears in the shared `StudySpaceResults` sheet.
 
 ---
 
@@ -292,27 +296,40 @@ User clicks "Start Quiz"
 
 ## Deployment
 
-Study Space is deployed as two separate services:
+Study Space uses two separate services:
 
 | Service | Platform | URL |
 |---|---|---|
 | Frontend (Next.js) | [Vercel](https://vercel.com) | Auto-deploys on push to `main` |
-| Backend (FastAPI) | [Railway](https://railway.app) | Root directory set to `study-space/` |
+| Backend (FastAPI) | [Google Cloud Run](https://cloud.google.com/run) | Deploy from `study-space/` |
 
 ### Vercel Environment Variables
 
 | Key | Value |
 |---|---|
-| `STUDYSPACE_BACKEND` | Your Railway public URL (e.g. `https://study-space-production-xxxx.up.railway.app`) |
+| `STUDYSPACE_BACKEND` | Your Cloud Run service URL |
 
-### Railway Environment Variables
+### Deploy the Backend to Cloud Run
 
-| Key | Value |
-|---|---|
-| `GOOGLE_CLOUD_PROJECT` | Your GCP project ID |
-| `GOOGLE_CLOUD_LOCATION` | `us-central1` |
-| `GOOGLE_SHEET_NAME` | `StudySpaceResults` |
-| `GOOGLE_APPLICATION_CREDENTIALS_JSON` | Full contents of `service_account.json` |
+The backend includes a `Dockerfile` and uses the Cloud Run service identity for Google API access; do not upload a service-account JSON key.
+
+1. Install and initialize the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install), authenticate with `gcloud auth login`, and run these commands from the repository's `study-space/` directory. The selected Google Cloud project must have billing enabled.
+
+   ```bash
+   gcloud config set project YOUR_PROJECT_ID
+   gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com aiplatform.googleapis.com sheets.googleapis.com drive.googleapis.com
+   gcloud iam service-accounts create study-space-runtime --display-name="Study Space Cloud Run"
+   gcloud projects add-iam-policy-binding YOUR_PROJECT_ID --member="serviceAccount:study-space-runtime@YOUR_PROJECT_ID.iam.gserviceaccount.com" --role="roles/aiplatform.user"
+   gcloud run deploy study-space-api --source . --region us-central1 --allow-unauthenticated --service-account=study-space-runtime@YOUR_PROJECT_ID.iam.gserviceaccount.com --set-env-vars=GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID,GOOGLE_CLOUD_LOCATION=us-central1,GOOGLE_SHEET_NAME=StudySpaceResults
+   ```
+
+   Replace every occurrence of `YOUR_PROJECT_ID` with your Google Cloud project ID. The account running `gcloud` needs permission to deploy Cloud Run services and use the runtime service account. In PowerShell on Windows, use `gcloud.cmd` if the `gcloud` command is blocked by script execution policy.
+
+2. Share the `StudySpaceResults` Google Sheet with `study-space-runtime@YOUR_PROJECT_ID.iam.gserviceaccount.com` and grant Editor access. The service identity obtains Sheets credentials through Application Default Credentials.
+
+3. Copy the service URL printed after deployment into Vercel's `STUDYSPACE_BACKEND` environment variable, then redeploy the frontend.
+
+The quiz uses Vertex AI under `GOOGLE_CLOUD_PROJECT`. Calls to Vertex AI may incur separate charges. The `/v1/agent` endpoint also uses `GEMINI_API_KEY`; configure it as a Cloud Run secret if that endpoint is needed.
 
 ---
 
@@ -327,7 +344,7 @@ Study Space is deployed as two separate services:
 | Storage | Google Sheets (`gspread`) with in-memory session state |
 | Testing | `pytest` with mocking via `unittest.mock` |
 | Language | Python 3.10+, TypeScript |
-| Deployment | Vercel (frontend), Railway (backend) |
+| Deployment | Vercel (frontend), Google Cloud Run (backend) |
 
 ---
 

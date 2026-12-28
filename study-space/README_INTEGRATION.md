@@ -9,9 +9,9 @@ Prerequisites
 - Python 3.10+ and `pip`
 - Node.js 18+ and `npm`/`pnpm`/`yarn`
 - Google credentials if you want recommendations and Google Sheets saving:
-  - `GEMINI_API_KEY` (or Vertex AI credentials depending on your setup)
+  - `GEMINI_API_KEY` (for the `/v1/agent` endpoint; the quiz uses Vertex AI)
   - `GOOGLE_CLOUD_PROJECT`
-  - `service_account.json` file with access to the Google Sheet named `StudySpaceResults`
+  - `service_account.json` file with access to the Google Sheet named `StudySpaceResults`, or Application Default Credentials
 
 Environment
 
@@ -58,6 +58,10 @@ Troubleshooting
 
 - If the backend errors about Google credentials, confirm `SERVICE_ACCOUNT_FILE` path is correct and the `StudySpaceResults` sheet exists.
 - If CORS issues persist using direct fetch, use the Next.js proxy route.
+
+Cloud Run deployment
+
+The backend Dockerfile is in this directory. Deploy from this directory with `gcloud run deploy`; configure `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and `GOOGLE_SHEET_NAME` as Cloud Run environment variables. Grant the Cloud Run service account the Vertex AI User role and share the `StudySpaceResults` sheet with that account. The storage layer uses Application Default Credentials when no key file or JSON credential secret is configured.
 
 What's next
 

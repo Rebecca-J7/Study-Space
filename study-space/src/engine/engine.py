@@ -14,7 +14,7 @@ CONFIDENCE_THRESHOLD = 40
 def _get_client():
     vertexai.init(
         project=os.environ["GOOGLE_CLOUD_PROJECT"],
-        location="us-central1"
+        location=os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1")
     )
     return GenerativeModel("gemini-2.5-flash")
 
