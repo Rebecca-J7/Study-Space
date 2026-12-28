@@ -86,12 +86,21 @@ const ChatPopup: React.FC = () => {
     setLoading(true);
     try {
       const res = await fetch("/api/study-space/v1/quiz/start", { method: "POST" });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          data?.details || data?.detail || data?.error || `Backend returned HTTP ${res.status}`,
+        );
+      }
+      if (!data?.session_id || typeof data.question !== "string") {
+        throw new Error("Backend response is missing the quiz session or first question.");
+      }
       setSessionId(data.session_id);
       setQuestionNumber(1);
       addMessage("assistant", `${data.question}`);
-    } catch {
-      addMessage("assistant", "Error starting quiz. Please try again.");
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      addMessage("assistant", `Error starting quiz: ${detail}`);
     } finally {
       setLoading(false);
     }

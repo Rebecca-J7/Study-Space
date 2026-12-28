@@ -1,12 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server'
 
-const BACKEND = process.env.STUDYSPACE_BACKEND || 'http://localhost:8001'
+const BACKEND = process.env.STUDYSPACE_BACKEND
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ slug: string[] }> }) {
   const { slug: slugParam } = await params
   const slug = slugParam || []
   const path = '/' + slug.join('/')
-  const backendUrl = `${BACKEND}${path}`
+  const backend =
+    BACKEND || (process.env.NODE_ENV === 'development' ? 'http://localhost:8001' : null)
+
+  if (!backend) {
+    return NextResponse.json(
+      {
+        error: 'Backend is not configured',
+        details: 'Set STUDYSPACE_BACKEND to the deployed backend URL in the Vercel project settings.',
+      },
+      { status: 503 },
+    )
+  }
+
+  const backendUrl = `${backend}${path}`
 
   const body = await req.text()
   const headers: Record<string, string> = {}
